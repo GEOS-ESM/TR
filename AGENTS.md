@@ -5,7 +5,7 @@
 > **Build status on this line:** not built, not ported. On `release/MAPL-v3`, `../CMakeLists.txt`
 > (`@GEOSchem_GridComp/CMakeLists.txt`) builds only `GOCART` (`esma_add_subdirectories(GOCART)`, under the comment
 > "Restore subdirs as components are ported to MAPL3."); `TR` appears only in commented-out lines (the subdirectory list and the `DEPENDENCIES` of the commented-out library block). The code in this
-> repository is the MAPL2 code, kept for a later port. `snk_horiz: masks` aborts on this line ("TRACER snk MASKS not implemented yet", `TR_init_tracer_spec_`). The Chemistry top-level library (`GEOS_ChemGridComp.F90`, which adds
+> repository is the MAPL2 code, kept for a later port. The Chemistry top-level library (`GEOS_ChemGridComp.F90`, which adds
 > this component) is present but not compiled on this line: the `esma_add_library` block that builds it is commented out in
 > `../CMakeLists.txt`. Statements about it describe the file as it is. `Chem_Shared`, which `TR` lists as a dependency, is
 > not built on this line either (the `Shared` directory is in the commented-out list).
@@ -32,7 +32,7 @@ Parent: Chemistry `AGENTS.md` (`../AGENTS.md` in the fixture), Chemistry archite
 
 ## Rules for agents
 - Note bugs and oddities; do not fix them unless asked.
-- Adding a tracer: registry row, per-tracer `.rc`, and ExtData entries for any `file2d` or `file3d` input (and for region masks named by `regions_ExtData_entry:`).
+- Adding a tracer: registry row, per-tracer `.rc`, and ExtData entries for any `file2d`, `file3d` or `mask` input (and for region masks named by `regions_ExtData_entry:`).
 - Tracers are friendly to `DYNAMICS`, `TURBULENCE`, usually `MOIST`; Chemistry gathers them into `CHEM_TRACERS`. Do not change the friendly list without reading the Chemistry document.
 - Keep these documents current when behaviour changes. Cite file and routine, no line numbers.
 

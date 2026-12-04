@@ -14,7 +14,7 @@ This document does not repeat the parent's content. The repository holds one gri
 > **Build status on this line:** not built, not ported. On `release/MAPL-v3`, `../CMakeLists.txt`
 > (`@GEOSchem_GridComp/CMakeLists.txt`) builds only `GOCART` (`esma_add_subdirectories(GOCART)`, under the comment
 > "Restore subdirs as components are ported to MAPL3."); `TR` appears only in commented-out lines (the subdirectory list and the `DEPENDENCIES` of the commented-out library block). The code in this
-> repository is the MAPL2 code, kept for a later port. `snk_horiz: masks` aborts on this line ("TRACER snk MASKS not implemented yet", `TR_init_tracer_spec_`). The Chemistry top-level library (`GEOS_ChemGridComp.F90`, which adds
+> repository is the MAPL2 code, kept for a later port. The Chemistry top-level library (`GEOS_ChemGridComp.F90`, which adds
 > this component) is present but not compiled on this line: the `esma_add_library` block that builds it is commented out in
 > `../CMakeLists.txt`. Statements about it describe the file as it is. `Chem_Shared`, which `TR` lists as a dependency, is
 > not built on this line either (the `Shared` directory is in the commented-out list).
@@ -29,12 +29,12 @@ This document does not repeat the parent's content. The repository holds one gri
 | `TR_GravSetMod.F90` | Module `TR_GravSetMod`, public `TR_GMI_GravitationalSettling`; gravitational settling of aerosols |
 | `TR_GridComp.rc` | Component-level resource file; one key, `strict_tracer_timing:` |
 | `TR_Registry.rc` | List of tracers to run: table `TR_table::` (name, units, long name) |
-| `TR_GridComp---<tracer>.rc` | One resource file per tracer (41 files on this line); source, sink and removal parameters |
-| `TR_ExtData.yaml`, `TR_ExtData.rc` | ExtData (MAPL external data component) specifications of the files that feed the `SRC_2D_*`, `SRC_3D_*`, region-mask and vegetation imports; yaml and legacy rc forms |
+| `TR_GridComp---<tracer>.rc` | One resource file per tracer (42 files on this line); source, sink and removal parameters |
+| `TR_ExtData.yaml`, `TR_ExtData.rc` | ExtData (MAPL external data component) specifications of the files that feed the `SRC_2D_*`, `SRC_3D_*`, `SNK_HORIZ_MASK_*`, region-mask and vegetation imports; yaml and legacy rc forms |
 | `CMakeLists.txt` | Builds library `TR` from the four `.F90` files; installs every `*.rc`, `*.yaml` into `etc` |
 | `ChangeLog`, `CHANGELOG.md`, `README.md`, `.circleci`, `.github` | Housekeeping; `README.md` is one line |
 
-The `.F90` module sizes are about 5,400 lines (`TR_GridCompMod.F90`) and about 1,000 lines each for the two GMI-derived modules.
+The `.F90` module sizes are about 5,500 lines (`TR_GridCompMod.F90`) and about 1,000 lines each for the two GMI-derived modules.
 
 ## 1. Purpose
 
@@ -101,7 +101,7 @@ Contained helper routines of `TR_run_tracer_` (`TR_GridCompMod.F90`): `impose_su
   precipitation and convection (`PFL_CN`, `PFL_LSAN`, `PFI_LSAN`, `CN_PRCP`, `NCN_PRCP`, `CNV_MFD`, `CNV_MFC`, `QLCN`, `QICN`),
   surface and boundary layer (`LWI`, `T2M`, `Z0H`, `SWNDSRF`, `USTAR`, `FRLAKE`, `FROCEAN`, `FRACI`, `FRLANDICE`, `TSOIL1`, `SNOWDP`, `ZPBL`, `PPBL`, `SH`, `AREA`),
   `CLDTT`, and the GMI ozone link `OX_TR`, `DD_OX`. All are `RestartSkip` except `CLDTT`.
-  Conditional imports: `SRC_2D_<tracer>` / `SRC_3D_<tracer>` (when `src_mode:` is `file2d` / `file3d`), one region-mask import per distinct `regions_ExtData_entry:`, `stOX_loss` (when a tracer has `snk_mode: chemical_loss` and `loss_species: OX`),
+  Conditional imports: `SRC_2D_<tracer>` / `SRC_3D_<tracer>` (when `src_mode:` is `file2d` / `file3d`), `SNK_HORIZ_MASK_<tracer>` (when `snk_horiz: mask`), one region-mask import per distinct `regions_ExtData_entry:`, `stOX_loss` (when a tracer has `snk_mode: chemical_loss` and `loss_species: OX`),
   and `TR_VEG_FRAC`, `TR_LAI_FRAC`.
 - **Exports** besides the tracers: `TR_DELZ`; per tracer `OVP10_`, `OVP14_`, `STtend_`, `STtendVsum_`, `DDtend_`, `WRtend_`, `WRtendVsum_`, `CVtend_`,
   `CLtend_`, `CLtendVsum_`; and when the source or sink mode asks, `EM_`, `PRtend_` (for `decay_of_another_species`) and `DKtend_`
@@ -145,7 +145,7 @@ Contained helper routines of `TR_run_tracer_` (`TR_GridCompMod.F90`): `impose_su
 - Removal exports (`STtend_`, `DDtend_`, `WRtend_`, `CVtend_`, `CLtend_`) are declared for every tracer regardless of the flags: the `IF` guards in
   SetServices are commented out. `lai_needed` is therefore always true, so `TR_VEG_FRAC` and `TR_LAI_FRAC` are always imported, though they are only decoded in Run_ when some tracer has `GMI_dry_deposition:`.
 - Adding a tracer needs a registry row *and* a `TR_GridComp---<name>.rc`; for `file2d` / `file3d` sources also an ExtData entry
-  `SRC_2D_<name>` / `SRC_3D_<name>`; for region constraints an ExtData mask entry (`regions_ExtData_entry:`).
+  `SRC_2D_<name>` / `SRC_3D_<name>`; for `mask` sinks an ExtData entry `SNK_HORIZ_MASK_<name>`; for region constraints an ExtData mask entry (`regions_ExtData_entry:`).
 - Units: the code distinguishes mass (`kg kg-1`) and volume (`mol mol-1`) mixing ratio from the registry `units` string only; any other string is
   `OTHER_UNITS` (`TR_init_tracer_spec_`).
 - A tracer's friendly list drops `MOIST` when `GOCART_convection:` is true; changing that flag changes which parent applies convection to the tracer.
