@@ -1,168 +1,71 @@
-# TR (passive tracers) architecture
+# TR architecture
 
-**Audience:** coding agents and developers working on `TR`.
-**Describes:** the MAPL3 line, branch `release/MAPL-v3`.
-**Verified against:** `TR` @ `f4da9bc` (2026-11-06).
-**Placement:** as in the GEOSgcm fixture (`components.yaml` @ `f50622d`), key `TR`:
-`src/Components/@GEOSgcm_GridComp/GEOSagcm_GridComp/GEOSphysics_GridComp/@GEOSchem_GridComp/@TR`.
-Other fixtures (for example GEOSadas, GEOSldas) may place this repository
-elsewhere; paths inside this repository do not change.
+A map of the repository: what lives where, how the pieces fit, and what must not break. Paths are relative to the repository root. It names modules and routines rather than linking to lines; use them to search the code. It describes only things that change rarely; what is ported and built right now, rules for changes, known traps and to-dos are in [`AGENTS.md`](../AGENTS.md).
 
-Parent: the Chemistry gridded component. Its architecture document is `../../docs/ARCHITECTURE.md` in the fixture; it covers nested repositories and how children are added and run.
-This document does not repeat the parent's content. The repository holds one gridded component module plus three helper modules, and no children.
+## Bird's-eye view
 
-> **Build status on this line:** not built, not ported. On `release/MAPL-v3`, `../CMakeLists.txt`
-> (`@GEOSchem_GridComp/CMakeLists.txt`) builds only `GOCART` (`esma_add_subdirectories(GOCART)`, under the comment
-> "Restore subdirs as components are ported to MAPL3."); `TR` appears only in commented-out lines (the subdirectory list and the `DEPENDENCIES` of the commented-out library block). The code in this
-> repository is the MAPL2 code, kept for a later port. The Chemistry top-level library (`GEOS_ChemGridComp.F90`, which adds
-> this component) is present but not compiled on this line: the `esma_add_library` block that builds it is commented out in
-> `../CMakeLists.txt`. Statements about it describe the file as it is. `Chem_Shared`, which `TR` lists as a dependency, is
-> not built on this line either (the `Shared` directory is in the commented-out list).
+TR implements passive tracers: three-dimensional mixing-ratio fields that the model advects and mixes, to which TR adds configurable sources and sinks (age of air, radioactive decay chains, regional carbon monoxide and similar) and, optionally, settling, dry deposition, wet removal and convection. The tracer list and each tracer's behaviour come from resource files, not from code. In GEOS it is a child of Chemistry, added as `TR` when `ENABLE_TR:` is true (`GEOS_ChemGridComp.F90`, SetServices, in `GEOSchem_GridComp`); it has no children.
 
-## Directory and file map
+**The code in this repository is the MAPL2 component.**
 
-| Path | Content |
-|---|---|
-| `TR_GridCompMod.F90` | Module `TR_GridCompMod`, the only public name is `SetServices`; all component logic, derived types, per-tracer source/sink code |
-| `DryDepositionGmiMod.F90` | Module `DryDepositionGmiMod`, public `TR_GMI_DryDeposition`; dry deposition copied from the GMI chemistry component |
-| `WetRemovalGmiMod.F90` | Module `WetRemovalGmiMod`, public `TR_GMI_WetRemoval`; in-cloud scavenging and below-cloud washout, copied from GMI |
-| `TR_GravSetMod.F90` | Module `TR_GravSetMod`, public `TR_GMI_GravitationalSettling`; gravitational settling of aerosols |
-| `TR_GridComp.rc` | Component-level resource file; one key, `strict_tracer_timing:` |
-| `TR_Registry.rc` | List of tracers to run: table `TR_table::` (name, units, long name) |
-| `TR_GridComp---<tracer>.rc` | One resource file per tracer (42 files on this line); source, sink and removal parameters |
-| `TR_ExtData.yaml`, `TR_ExtData.rc` | ExtData (MAPL external data component) specifications of the files that feed the `SRC_2D_*`, `SRC_3D_*`, `SNK_HORIZ_MASK_*`, region-mask and vegetation imports; yaml and legacy rc forms |
-| `CMakeLists.txt` | Builds library `TR` from the four `.F90` files; installs every `*.rc`, `*.yaml` into `etc` |
-| `ChangeLog`, `CHANGELOG.md`, `README.md`, `.circleci`, `.github` | Housekeeping; `README.md` is one line |
+## Codemap
 
-The `.F90` module sizes are about 5,500 lines (`TR_GridCompMod.F90`) and about 1,000 lines each for the two GMI-derived modules.
+- `TR_GridCompMod.F90` (module `TR_GridCompMod`, public `SetServices`): the whole component: `SetServices`, `Initialize_`, `Run_`, `Finalize_`, `TR_init_tracer_spec_` (reads one tracer's resource file into a `TR_TracerSpec`) and `TR_run_tracer_` (runs one tracer). `TR_run_tracer_` contains the helpers `impose_surface_constraints`, `set_regional_mask`, `set_bool_mask`, `TR_GMI_settle_and_depos`, `TR_GMI_wet_removal`, `TR_GOCART_wet_removal`, `TR_GOCART_convection`, `TR_GOCART_settling`, `TR_GOCART_drydep`.
+- GMI-derived removal modules, adapted from the GMI chemistry component: `DryDepositionGmiMod.F90` (`TR_GMI_DryDeposition`), `WetRemovalGmiMod.F90` (`TR_GMI_WetRemoval`: in-cloud scavenging and below-cloud washout), `TR_GravSetMod.F90` (`TR_GMI_GravitationalSettling`).
+- `TR_Registry.rc`: the tracers to run, table `TR_table::` (name, units, long name).
+- `TR_GridComp.rc`: one key, `strict_tracer_timing:`.
+- `TR_GridComp---<tracer>.rc`: one resource file per tracer (42 shipped): source, sink and removal settings.
+- `TR_ExtData.yaml`, `TR_ExtData.rc`: ExtData specifications of the files that feed the source, sink-mask, region-mask and vegetation imports.
+- `CMakeLists.txt`: library `TR` from the four `.F90` files; installs every `*.rc` and `*.yaml` into `etc`.
 
-## 1. Purpose
+## How TR is put together
 
-`TR` implements passive tracers: three-dimensional mixing-ratio fields that the model
-advects and mixes, to which this component adds configurable sources and sinks (age of air,
-radioactive decay chains, regional carbon monoxide, and similar), and optionally dry and wet removal
-(`TR_GridCompMod.F90`, module header; `TR_Registry.rc`; `TR_GridComp---*.rc`).
-The tracer list and each tracer's behaviour come from resource files, not from code.
+- **Tracers are registry rows.** Every row of `TR_table::` is a tracer with its own `TR_GridComp---<name>.rc`. SetServices reads the registry (`Runtime_RegistryCreate`) and loads each tracer's file to declare its imports, exports and internal field; `Initialize_` reads the same files again in `TR_init_tracer_spec_`.
+- **One phase of each kind.** SetServices registers one Initialize, one Run and one Finalize (`MAPL_GridCompSetEntryPoint`). `Initialize_` fills the shared `TR_TracerKit` (grid bounds, latitudes, longitudes), builds each `TR_TracerSpec`, the bundle and the overpass masks. `Run_` acts only when TR's run alarm rings: it decodes vegetation and leaf area if a tracer needs them, runs `TR_run_tracer_` for each tracer in registry order, and fills `TR_DELZ`. `Finalize_` frees the per-tracer and kit arrays.
+- **Two phases per tracer, in configured order.** `first_phase:` (`source` or `sink`) sets `run_order`. The source phase adds or replaces mass by `src_mode:` (`constant`, `file2d`, `file3d`, `model_field`, `maintain_mixing_ratio`, `periodic`, `decay_of_another_species`, `none`), limited by `src_horiz:`, `src_vert:` and optional surface constraints. The sink phase applies `snk_mode:` (`constant`, `efolding`, `halflife`, `chemical_loss`, `none`) and then the removal schemes the tracer enables.
+- **Decay hand-off.** A decaying tracer stores what it lost in `tracer_decay`; a tracer with `src_mode: decay_of_another_species` takes the precursor named by `src_species:` from it, scaled by molecular weight.
+- **Removal by per-tracer flags.** `GMI_dry_deposition:`, `GMI_wet_removal:` select the GMI-derived schemes; `GOCART_settling:`, `GOCART_dry_deposition:`, `GOCART_wet_removal:`, `GOCART_convection:` select the GOCART schemes from `Chem_Shared`; other `GMI_*` and `GOCART_*` keys hold their parameters.
+- **Overpass diagnostics.** `Initialize_` builds 10 a.m. and 2 p.m. local-time masks (`OVP_init`, `OVP_mask`); after both phases each tracer is sampled into `OVP10_<tracer>` and `OVP14_<tracer>` (`OVP_apply_mask`).
+- **Private state.** `TR_State` (stored as `TR_STATE` with `ESMF_UserCompSetInternalState`) holds the registry, the `TR_TracerKit`, an array of `TR_TracerSpec` (one per tracer) and the simple bundle `TR_PASSIVE_TRACERS` over the internal tracer fields.
 
-## 2. Place in the hierarchy
+## Contracts with the rest of GEOS
 
-- Parent is Chemistry (`GEOS_ChemGridComp.F90`). It adds `TR` as a child named `'TR'` when `ENABLE_TR` is true,
-  with `MAPL_AddChild(GC, NAME='TR', SS=TR_SetServices, ...)` (`../GEOS_ChemGridComp.F90`, SetServices).
-- `TR` has no children (`TR_GridCompMod.F90`, SetServices: no `MAPL_AddChild`).
-- Parent connectivity into `TR` (`../GEOS_ChemGridComp.F90`, SetServices, `MAPL_AddConnectivity` with `DST_ID = TR`):
-  from `CHEMENV`: `AIRDENS`, `AIRDENS_DRYP`, `DELP`, `CN_PRCP`, `NCN_PRCP`;
-  from `GMICHEM`, only when both `TR` and `GMICHEM` are enabled: `OX` -> `OX_TR`, `stOX_loss` -> `stOX_loss`, `DD_OX` -> `DD_OX`.
-- *Inferred:* the other imports (`T`, `PLE`, `ZLE`, `Q`, surface, convective-flux and boundary-layer fields)
-  are supplied by connectivities made above Chemistry (Physics or the Atmosphere level) or by ExtData;
-  this repository does not make them.
-- The parent re-exports nothing from `TR` by explicit name that this review found (grep of `../GEOS_ChemGridComp.F90`
-  for `TR` exports found only the connectivities above and the `TR` provider name in `GetProvider_`).
-  The tracers leave `TR` as friendly internal fields (see State below).
+### Imports
 
-## 3. Entry points
+- **Fixed set** (SetServices): meteorology (`T`, `Q`, `PLE`, `ZLE`, `DELP`, `AIRDENS`, `AIRDENS_DRYP`, `TROPP`, `DQDT`, `RH2`); precipitation and convection (`PFL_CN`, `PFL_LSAN`, `PFI_LSAN`, `CN_PRCP`, `NCN_PRCP`, `CNV_MFD`, `CNV_MFC`, `QLCN`, `QICN`); surface and boundary layer (`LWI`, `T2M`, `Z0H`, `SWNDSRF`, `USTAR`, `FRLAKE`, `FROCEAN`, `FRACI`, `FRLANDICE`, `TSOIL1`, `SNOWDP`, `ZPBL`, `PPBL`, `SH`, `AREA`); `CLDTT`; the GMI ozone fields `OX_TR`, `DD_OX`; and `TR_VEG_FRAC`, `TR_LAI_FRAC` (behind `lai_needed`, which is always true).
+- **Per tracer, as configured:** `SRC_2D_<tracer>` / `SRC_3D_<tracer>` (`src_mode: file2d` / `file3d`), `SNK_HORIZ_MASK_<tracer>` (`snk_horiz: mask`), one region mask per distinct `regions_ExtData_entry:`, `stOX_loss` (`snk_mode: chemical_loss` with `loss_species: OX`).
+- **Sources:** Chemistry connects `AIRDENS`, `AIRDENS_DRYP`, `DELP`, `CN_PRCP`, `NCN_PRCP` from `CHEMENV`, and, when GMI is enabled too, `OX` (as `OX_TR`), `stOX_loss`, `DD_OX` from `GMICHEM` (`GEOS_ChemGridComp.F90`, SetServices). *Inferred:* the rest come from components above Chemistry or from ExtData.
 
-All set in `SetServices` with `MAPL_GridCompSetEntryPoint`: one Initialize, one Run phase, one Finalize
-(`TR_GridCompMod.F90`, SetServices).
+### Exports
 
-- **SetServices**: allocates the private `TR_State` and stores it with `ESMF_UserCompSetInternalState` under `'TR_STATE'`;
-  reads `TR_Registry.rc` (table `TR_table::`) through `Runtime_RegistryCreate`; reads `strict_tracer_timing:` from `TR_GridComp.rc`;
-  declares the fixed imports; then loops over the registry twice, loading each `TR_GridComp---<tracer>.rc`,
-  first to add per-tracer imports and exports, then to add the tracer as an internal-state spec; ends with `MAPL_GenericSetServices`.
-- **Initialize_**: `MAPL_GenericInitialize`; fills `TR_TracerKit` (index bounds, global sizes, latitudes and longitudes in degrees, longitude 0-360);
-  calls `TR_init_tracer_spec_` once per tracer (reads all keys of the tracer's `.rc` into a `TR_TracerSpec`);
-  builds the simple bundle `TR_PASSIVE_TRACERS` over the internal-state fields (`MAPL_SimpleBundleCreate`);
-  allocates land-type arrays if any tracer uses `GMI_dry_deposition`; builds the 10 am and 2 pm local-overpass masks with `OVP_init`, `OVP_mask`
-  (`TR_GridCompMod.F90`, Initialize_).
-- **Run_**: returns at once unless the component's `RunAlarm` is ringing. Otherwise: decodes vegetation fraction (once) and leaf area index
-  (each call) into the kit if any tracer uses `GMI_dry_deposition`; loops over tracers calling `TR_run_tracer_` (with a barrier around each when
-  `strict_tracer_timing:` is true); fills export `TR_DELZ` from `ZLE`.
-- **TR_run_tracer_** (internal routine, per tracer): loops over two phases in the order `spec%run_order` chosen by `first_phase:`
-  (`source` or `sink`, set in `TR_init_tracer_spec_`).
-  The source phase adds or replaces tracer mass by `src_mode:`
-  (`constant`, `file2d`, `file3d`, `model_field`, `maintain_mixing_ratio`, `periodic`, `decay_of_another_species`, `none`),
-  limited by `src_horiz:` / `src_vert:` and optional surface constraints.
-  The sink phase applies `snk_mode:` (`constant`, `efolding`, `halflife`, `chemical_loss`, `none`), then, per the flags, GMI or GOCART settling, dry
-  deposition, wet removal and convection. After both phases it fills the overpass exports `OVP10_<tracer>`, `OVP14_<tracer>`
-  (`TR_GridCompMod.F90`, TR_run_tracer_, TR_init_tracer_spec_).
-- **Finalize_**: deallocates per-tracer and kit arrays and the bundle, then `MAPL_GenericFinalize`.
+- **The tracers**, internal fields added with `ADD2EXPORT=.TRUE.`.
+- **`TR_DELZ`** (layer thickness from `ZLE`).
+- **Per-tracer diagnostics:** `OVP10_`, `OVP14_`, `STtend_`, `STtendVsum_`, `DDtend_`, `WRtend_`, `WRtendVsum_`, `CVtend_`, `CLtend_`, `CLtendVsum_`; `EM_` for `file2d` / `file3d` sources, `PRtend_` for `decay_of_another_species`, `DKtend_` for `efolding` / `halflife` sinks. *Inferred:* no other component reads them by name; they are for History.
 
-Contained helper routines of `TR_run_tracer_` (`TR_GridCompMod.F90`): `impose_surface_constraints`, `TR_GMI_settle_and_depos`,
-`TR_GMI_wet_removal`, `TR_GOCART_wet_removal`, `TR_GOCART_convection`, `TR_GOCART_settling`, `TR_GOCART_drydep`,
-`set_regional_mask`, `set_bool_mask`.
+### Services
 
-## 4. State
+TR provides no service. In MAPL2 each tracer is `FRIENDLYTO` `DYNAMICS:TURBULENCE:MOIST:TR`, without `MOIST` when `GOCART_convection:` is true because TR then convects the tracer itself (SetServices). On the MAPL3 line these targets correspond to the services `TRADV` (advection, FV3), `TRDIFF` (turbulent diffusion, Turbulence) and `MTR` (convective transport, Moist), as described in the Chemistry architecture. The friendliness to `TR` itself is what puts the tracers into Chemistry's `CHEM_TRACERS` bundle (`GEOS_ChemGridComp.F90`, Initialize).
 
-- **Internal state**: one three-dimensional tracer per registry entry, added with `MAPL_AddInternalSpec` (`ADD2EXPORT=.TRUE.`, so each is
-  also an export), `FRIENDLYTO = 'DYNAMICS:TURBULENCE[:MOIST]:<component name>'`; the `MOIST` entry is left out when the tracer's
-  `GOCART_convection:` is true, because `TR` then applies convection itself (`TR_GridCompMod.F90`, SetServices). Chemistry gathers these into
-  `CHEM_TRACERS` (see the parent's friendly-tracer handling in `../GEOS_ChemGridComp.F90`). Internal state is checkpointed by default; no `RESTART` option is set on the
-  tracer specs.
-- **Imports**: declared in SetServices. Fixed set: meteorology (`T`, `Q`, `PLE`, `ZLE`, `DELP`, `AIRDENS`, `AIRDENS_DRYP`, `TROPP`, `DQDT`, `RH2`),
-  precipitation and convection (`PFL_CN`, `PFL_LSAN`, `PFI_LSAN`, `CN_PRCP`, `NCN_PRCP`, `CNV_MFD`, `CNV_MFC`, `QLCN`, `QICN`),
-  surface and boundary layer (`LWI`, `T2M`, `Z0H`, `SWNDSRF`, `USTAR`, `FRLAKE`, `FROCEAN`, `FRACI`, `FRLANDICE`, `TSOIL1`, `SNOWDP`, `ZPBL`, `PPBL`, `SH`, `AREA`),
-  `CLDTT`, and the GMI ozone link `OX_TR`, `DD_OX`. All are `RestartSkip` except `CLDTT`.
-  Conditional imports: `SRC_2D_<tracer>` / `SRC_3D_<tracer>` (when `src_mode:` is `file2d` / `file3d`), `SNK_HORIZ_MASK_<tracer>` (when `snk_horiz: mask`), one region-mask import per distinct `regions_ExtData_entry:`, `stOX_loss` (when a tracer has `snk_mode: chemical_loss` and `loss_species: OX`),
-  and `TR_VEG_FRAC`, `TR_LAI_FRAC`.
-- **Exports** besides the tracers: `TR_DELZ`; per tracer `OVP10_`, `OVP14_`, `STtend_`, `STtendVsum_`, `DDtend_`, `WRtend_`, `WRtendVsum_`, `CVtend_`,
-  `CLtend_`, `CLtendVsum_`; and when the source or sink mode asks, `EM_`, `PRtend_` (for `decay_of_another_species`) and `DKtend_`
-  (for `efolding`, `halflife`) (`TR_GridCompMod.F90`, SetServices).
-  *Inferred:* no other repository in the Chemistry tree consumes them by name (the Chemistry grep found none); they are diagnostic exports for HISTORY.
-- **Private Fortran state**: `TR_State` holds the registry, the `TR_TracerKit` shared across tracers (grid, land types) and an array of `TR_TracerSpec`
-  (one per tracer); module-level `SAVE` variables hold the overpass masks (`TR_GridCompMod.F90`, type definitions).
-- **Carry between tracers**: a tracer with a decay sink stores the lost amount in `spec%tracer_decay`; a tracer with
-  `src_mode: decay_of_another_species` reads the precursor's `tracer_decay` (named by `src_species:`) scaled by molecular weight
-  (`TR_GridCompMod.F90`, TR_run_tracer_). The precursor must therefore be earlier in the registry order, because the loop in Run_ is in registry order;
-  *Inferred:* that dependency is not checked in code.
+## Invariants
 
-## 5. Configuration that changes structure
+- The tracer list and every tracer's behaviour come only from resource files: no code path tests a tracer's name (the one such test, for `CO_NAM`, is commented out).
+- Every row of `TR_table::` needs its `TR_GridComp---<name>.rc` in the run directory; SetServices and `TR_init_tracer_spec_` load it by name.
+- The tracers are internal state with no `RESTART` option, so they are checkpointed; the fixed imports are `MAPL_RestartSkip`, except `CLDTT`.
+- The GMI-derived modules use no module of the GMI component.
 
-- `ENABLE_TR` in the parent's `GEOS_ChemGridComp.rc` (`../GEOS_ChemGridComp.rc`).
-- `TR_Registry.rc`, table `TR_table::`: every row is run, and for each row `TR_GridComp---<name>.rc` must exist in the run directory
-  (`TR_GridCompMod.F90`, SetServices; registry header comments). Shipped table: `aoa`, `e90`, `Rn222`, `CH3I`.
-- Per-tracer file `TR_GridComp---<tracer>.rc` (examples `TR_GridComp---aoa.rc`, `TR_GridComp---Be10.rc`). Key families, all read in `TR_init_tracer_spec_`:
-  - `first_phase:` (`source` | `sink`).
-  - `src_mode:`, `src_value:`, `src_add:`, `src_horiz:`, `src_vert:` (and level or pressure bounds), `src_species:`, `src_field_name:`, `mw:`,
-    `surface_constraint_count:` with `surf_con<N>_*` keys, `regions_ExtData_entry:`.
-  - `snk_mode:`, `snk_value:` / `snk_period:`, `snk_horiz:`, `snk_vert:`, `snk_decays_to:`, `loss_species:`.
-  - Removal schemes: `GMI_dry_deposition:`, `GMI_wet_removal:` and the `GMI_*` parameters; `GOCART_wet_removal:`, `GOCART_convection:`,
-    `GOCART_settling:`, `GOCART_dry_deposition:` and the `GOCART_*` parameters. In `aoa` they are absent; in `Be10` the GOCART ones are on and the `GMI_*` lines are comments.
-- `strict_tracer_timing:` in `TR_GridComp.rc` (diagnostic barriers only).
-- The restart file names come from the parent's `TR_INTERNAL_RESTART_FILE`, `TR_IMPORT_RESTART_FILE` (`../GEOS_ChemGridComp.rc`).
+## Cross-cutting concerns
 
-## 6. Dependencies
+- **Configuration:**
+  - Enabling: `ENABLE_TR:` in Chemistry's `GEOS_ChemGridComp.rc`.
+  - Tracer list: `TR_table::` in `TR_Registry.rc`.
+  - Per-tracer keys (`TR_GridComp---<tracer>.rc`): `first_phase:`, `src_*` (`src_mode:`, `src_value:`, `src_add:`, `src_horiz:`, `src_vert:`, `src_species:`, `src_field_name:`), `mw:`, `surface_constraint_count:`, `regions_ExtData_entry:`, `snk_*` (`snk_mode:`, `snk_value:`, `snk_period:`, `snk_horiz:`, `snk_vert:`, `snk_decays_to:`), `loss_species:`, `GMI_*`, `GOCART_*`.
+  - Component keys: `strict_tracer_timing:` in `TR_GridComp.rc` (barriers around each tracer, for timing only); `TR_DT:` (read by `OVP_init` for the overpass masks).
+  - Restart files: named by `@MODELATMTR_INTERNAL_RESTART_FILE`, `@MODELATMTR_IMPORT_RESTART_FILE` in `AGCM.rc.tmpl` (`GEOSgcm_App`).
+- **Dependencies:** `CMakeLists.txt` links `MAPL GMAO_mpeu Chem_Shared GEOS_Shared esmf`. From Chemistry's `Shared/Chem_Shared`: `WetRemovalMod`, `ConvectionMod`, `Chem_SettlingMod`, `DryDepositionMod`, `VegLaiMod`, `GmiTimeControl_mod`, `SZA_from_MAPL_mod`, `Chem_UtilMod`, `GmiPrintError_mod` and the `gmi_*.h` headers; from `Shared/Chem_Base`: `Chem_Mod`, `Chem_ArrayMod`, `Runtime_RegistryMod`; from GMAO_Shared: `OVP` (`GEOS_Shared`), `m_inpak90`, `m_die` (`GMAO_mpeu`).
+- **ExtData:** `TR_ExtData.yaml` and `TR_ExtData.rc` name the input files for the source, mask and vegetation imports.
+- **Testing:** none in this repository.
 
-- Library `TR` links `MAPL GMAO_mpeu Chem_Shared GEOS_Shared esmf` (`CMakeLists.txt`). `Chem_Shared` is not built on this line (it is in the commented-out `Shared` entry of `../CMakeLists.txt`).
-- From `Chem_Shared`: `WetRemovalMod` (`WetRemovalGOCART`), `ConvectionMod` (`convection`, `set_vud`), `Chem_SettlingMod` (`Chem_Settling2`),
-  `DryDepositionMod` (`DryDepositionGOCART`), `VegLaiMod` (`Decode_Land_Types`, `Decode_XLAI`), `GmiTimeControl_mod` (`GetSecondsFromJanuary1`, used in `TR_run_tracer_`), `SZA_from_MAPL_mod` (`compute_SZA`, used in `TR_GMI_settle_and_depos`) (`TR_GridCompMod.F90`, `USE` lines; the last two are in `../Shared/Chem_Shared`).
-  Also `Chem_Mod`, `Chem_ArrayMod`, `Runtime_RegistryMod`, `Chem_UtilMod`, `OVP` (overpass masks), `m_inpak90`, `m_die`.
-- The three `*Gmi*` and `TR_GravSetMod` modules are local to this repository; they do not use the GMI component's code.
-- ExtData supplies the source files; this repository ships the specification (`TR_ExtData.yaml`).
+## Where to go next
 
-## 7. Known traps
-
-- The `TR_GMI_*` and `TR_GOCART_*` removal branches are selected per tracer by flags in its `.rc`, not by component-level options; both families
-  can be set on one tracer.
-- Removal exports (`STtend_`, `DDtend_`, `WRtend_`, `CVtend_`, `CLtend_`) are declared for every tracer regardless of the flags: the `IF` guards in
-  SetServices are commented out. `lai_needed` is therefore always true, so `TR_VEG_FRAC` and `TR_LAI_FRAC` are always imported, though they are only decoded in Run_ when some tracer has `GMI_dry_deposition:`.
-- Adding a tracer needs a registry row *and* a `TR_GridComp---<name>.rc`; for `file2d` / `file3d` sources also an ExtData entry
-  `SRC_2D_<name>` / `SRC_3D_<name>`; for `mask` sinks an ExtData entry `SNK_HORIZ_MASK_<name>`; for region constraints an ExtData mask entry (`regions_ExtData_entry:`).
-- Units: the code distinguishes mass (`kg kg-1`) and volume (`mol mol-1`) mixing ratio from the registry `units` string only; any other string is
-  `OTHER_UNITS` (`TR_init_tracer_spec_`).
-- A tracer's friendly list drops `MOIST` when `GOCART_convection:` is true; changing that flag changes which parent applies convection to the tracer.
-- Run_ does nothing when the run alarm is not ringing, so tracer sources and sinks apply only at the component's own time step.
-
-## 8. Decisions
-
-See [decisions.md](decisions.md).
-
-## 9. Observations (noted, not fixed) and open questions
-
-- `TR_Registry.rc` has a second table `pre_configured::` that no `.F90` file in this repository reads (grep for `pre_configured`: no hits);
-  it is a longer list that starts with the same four rows (`aoa`, `e90`, `Rn222`, `CH3I`) and adds `Pb210`, `nh_5`, `nh_50`, `aoa_nh`, `st80_25`, `CO_25`, `CO_50`, and others (`TR_Registry.rc`). Question for maintainers: is it read by an external tool or script?
-- Both `TR_ExtData.yaml` and `TR_ExtData.rc` are installed; the comments in the per-tracer files refer to `TR_ExtData.rc`.
-  Question: which is the current source of truth in the GEOSgcm fixture?
-- SetServices comments out the `IF` guards on the removal exports (see Known traps); the `GMI_dry_deposition` and `GMI_wet_removal` values are read but unused there.
-- `OX_TR`, `DD_OX` are imported unconditionally, while `stOX_loss` is imported only when needed; the Chemistry connectivity to `OX_TR` is made only if `GMICHEM`
-  is enabled. *Unverified:* what ExtData or default fills `OX_TR` when `GMICHEM` is off (the code comment says "Add these entries to ExtData.rc").
-- The Run_ guard against negative mixing ratios (`where(q < 0) q = 1.0e-20`) sits under `#if (0)`.
-- Where `TR_run_tracer_` needs a precursor tracer to run before a dependent one, order relies on registry order (see State above).
+- [`AGENTS.md`](../AGENTS.md): rules, status on this line, to-dos, known traps, build and test.
+- The Chemistry parent: `../docs/ARCHITECTURE.md` and `../AGENTS.md` in the fixture (in `GEOSchem_GridComp`).
