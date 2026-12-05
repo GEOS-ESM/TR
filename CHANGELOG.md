@@ -11,9 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added agent-oriented architecture documentation (`AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/decisions.md`)
 
 ### Changed
+
+- Restructured the agent documentation in the MAPL3 style: `AGENTS.md` holds status, rules, known traps and build notes, `docs/ARCHITECTURE.md` is a map of the repository, and `docs/decisions.md` is removed
+- Updated CI for the MAPL3 line: CircleCI and GitHub Actions build GEOSgcm `release/MAPL-v3` without `mepo develop`; CircleCI runs the regression tests
+
 ### Fixed
 ### Removed
 ### Deprecated
+
+## [1.2.2] - 2026-11-04
+
+### Added
+
+- Added 'mask' as an option for snk_horiz, allowing depletion of the tracer in an arbitrary set of gridboxes; added 'mca' tracer as an example of usage
+
+### Changed
+
+- Update GitHub actions to v5 orb
 
 ## [1.2.1] - 2026-04-16
 
